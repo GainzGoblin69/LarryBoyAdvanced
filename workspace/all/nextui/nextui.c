@@ -939,14 +939,48 @@ static Entry* entryFromRecent(Recent* recent)
 	return entry;
 }
 
+// The RomM cover for a recently played game, the same one its console's list
+// shows, for a game whose folder has no art of its own. The console's games
+// are read once for all of its recents (games is a cache of the last ones read).
+static void Larry_recentArt(Entry* entry, LarryPlatform** platform, LarryGame** games, int* count) {
+	char dir[MAX_PATH];
+	snprintf(dir, sizeof(dir), "%s", entry->path);
+	char* slash = strrchr(dir, '/');
+	if (!slash) return;
+	*slash = '\0';
+	LarryPlatform* found = Larry_platformForDir(dir);
+	if (!found) return;
+	if (found != *platform) {
+		if (*games) Larry_freeGames(*games, *count);
+		*games = NULL;
+		*count = Larry_loadGames(found, games);
+		*platform = found;
+	}
+	const char* file = slash + 1;
+	for (int i = 0; i < *count; i++) {
+		LarryGame* game = &(*games)[i];
+		if (!game->art_path[0]) continue;
+		if (exactMatch(game->local_path, entry->path) || exactMatch(game->file_name, file)) {
+			entry->art = strdup(game->art_path);
+			return;
+		}
+	}
+}
+
 static Array* getRecents(void) {
 	Array* entries = Array_new();
+	LarryPlatform* platform = NULL;
+	LarryGame* games = NULL;
+	int count = 0;
 	for (int i=0; i<recents->count; i++) {
 		Recent *recent = recents->items[i];
 		Entry *entry = entryFromRecent(recent);
-		if(entry)
+		if(entry) {
+			if (!entry->art) Larry_recentArt(entry, &platform, &games, &count);
 			Array_push(entries, entry);
+		}
 	}
+	if (games) Larry_freeGames(games, count);
 	return entries;
 }
 
@@ -4316,6 +4350,7 @@ int main (int argc, char *argv[]) {
 				if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
 				else if (Larry_blitToast(screen)) {} // the save just sent to RomM
 				else if (can_resume) GFX_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
+				else if (stack->count > 1) {} // in a list of games only RESUME is worth the space
 				else GFX_blitButtonGroup((char*[]){
 					BTN_SLEEP==BTN_POWER?"POWER":"MENU",
 					BTN_SLEEP==BTN_POWER||simple_mode?"SLEEP":"INFO",
