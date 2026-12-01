@@ -4683,6 +4683,22 @@ void LEDS_applyRules()
 	}
 }
 
+// A color as bright as the screen is: black (off) at the lowest brightness,
+// as it is at the highest. Squared, as the eye sees light: one step up from the
+// lowest is a faint glow, not a tenth of full.
+static uint32_t LEDS_dimForScreen(uint32_t color)
+{
+	int level = InitializedSettings() ? GetBrightness() : BRIGHTNESS_MAX;
+	if (level < 0) level = 0;
+	if (level > BRIGHTNESS_MAX) level = BRIGHTNESS_MAX;
+	uint32_t scale = (uint32_t)(level * level); // of BRIGHTNESS_MAX squared
+	uint32_t full = BRIGHTNESS_MAX * BRIGHTNESS_MAX;
+	uint32_t r = ((color >> 16) & 0xFF) * scale / full;
+	uint32_t g = ((color >> 8) & 0xFF) * scale / full;
+	uint32_t b = (color & 0xFF) * scale / full;
+	return (r << 16) | (g << 8) | b;
+}
+
 void LEDS_updateLeds(bool indicator_only)
 {
 	if(lights_initialized == 0) {
@@ -4707,6 +4723,14 @@ void LEDS_updateLeds(bool indicator_only)
 
 		PLAT_setLedEffectCycles(&(*lights)[i]); // set how many times animation should loop
 		PLAT_setLedEffectSpeed(&(*lights)[i]);	// set animation speed
+		if (lights == (LightSettings (*)[MAX_LIGHTS])lightsAmbient) {
+			// Larry Boy Advanced: ambient lights dim with the screen, off at
+			// its lowest and full at its highest
+			LightSettings dimmed = (*lights)[i];
+			dimmed.color1 = LEDS_dimForScreen(dimmed.color1);
+			PLAT_setLedColor(&dimmed);
+		}
+		else
 		PLAT_setLedColor(&(*lights)[i]);		// set color
 		PLAT_setLedEffect(&(*lights)[i]);		// finally set the effect, on trimui devices this also applies the settings
 	}
