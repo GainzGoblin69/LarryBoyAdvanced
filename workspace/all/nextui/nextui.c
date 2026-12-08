@@ -3477,6 +3477,89 @@ static void Larry_toggleSort(Directory* dir) {
 	if (dir->start < 0) dir->start = 0;
 }
 
+// A in Recently Played, for a game with a save state: carry on from the save
+// state (where the game was left), or start the game and load its save file
+// (as from the title screen). 'A' state, 'X' save file, 'B' back.
+static int Larry_recentHow(Entry* entry) {
+	char body[LARRY_TEXT + 256];
+	snprintf(body, sizeof(body),
+		"Carry on from the save state, where you left off, or start %s from its save file?", entry->name);
+	Larry_draw("Play", body, -1, NULL, (char*[]){ "B", "BACK", "X", "SAVE FILE", "A", "SAVE STATE", NULL });
+	PAD_reset();
+	int answer = 0;
+	while (!answer) {
+		GFX_startFrame();
+		PAD_poll();
+		if (PAD_justPressed(BTN_A)) answer = 'A';
+		else if (PAD_justPressed(BTN_X)) answer = 'X';
+		else if (PAD_justPressed(BTN_B)) answer = 'B';
+		GFX_sync();
+	}
+	Larry_afterModal();
+	return answer;
+}
+
+static long long Larry_sizeOf(const char* path) {
+	struct stat info;
+	if (stat(path, &info) != 0) return 0;
+	if (!S_ISDIR(info.st_mode)) return info.st_size;
+	long long total = 0;
+	DIR* dir = opendir(path);
+	if (!dir) return 0;
+	struct dirent* item;
+	while ((item = readdir(dir))) {
+		if (item->d_name[0] == '.') continue;
+		char child[MAX_PATH];
+		snprintf(child, sizeof(child), "%s/%s", path, item->d_name);
+		total += Larry_sizeOf(child);
+	}
+	closedir(dir);
+	return total;
+}
+
+// Y in Recently Played: what the game is and what of it is on the card.
+static void Larry_gameInfo(Entry* entry) {
+	char console[MAX_PATH] = "";
+	char folder[MAX_PATH];
+	snprintf(folder, sizeof(folder), "%s", entry->path);
+	char* slash = strrchr(folder, '/');
+	if (slash) *slash = '\0';
+	getDisplayName(folder, console);
+
+	const char* file = strrchr(entry->path, '/');
+	file = file ? file + 1 : entry->path;
+
+	char size[32];
+	Larry_formatBytes(Larry_sizeOf(entry->path), size, sizeof(size));
+
+	// the save file, by any of the names minarch gives it
+	char emu[MAX_PATH];
+	getEmuName(entry->path, emu);
+	char base[256];
+	snprintf(base, sizeof(base), "%s", file);
+	char* dot = strrchr(base, '.');
+	if (dot && strlen(dot) > 2 && strlen(dot) <= 5) *dot = '\0';
+	char save[MAX_PATH];
+	int has_save = 0;
+	const char* names[] = { "%s/Saves/%s/%s.sav", "%s/Saves/%s/%s.srm" };
+	for (int i = 0; i < 2 && !has_save; i++) {
+		snprintf(save, sizeof(save), names[i], SDCARD_PATH, emu, base);
+		has_save = exists(save);
+	}
+	if (!has_save) {
+		snprintf(save, sizeof(save), "%s/Saves/%s/%s.sav", SDCARD_PATH, emu, file);
+		has_save = exists(save);
+	}
+
+	readyResume(entry);
+	char body[LARRY_TEXT * 2];
+	snprintf(body, sizeof(body),
+		"%s\n\nConsole: %s\nFile: %s\nSize: %s\nSave file: %s\nSave state: %s",
+		entry->name, console[0] ? console : "-", file, size,
+		has_save ? "yes" : "none", can_resume ? "yes" : "none");
+	Larry_tell("Game info", body);
+}
+
 // Deletes a folder and everything in it. Returns 0 when all of it went.
 static int Larry_removeTree(const char* path) {
 	struct stat info;
@@ -4000,7 +4083,29 @@ int main (int argc, char *argv[]) {
 			if (dirty && total>0)
 				readyResume(entry);
 
-			if (total>0 && can_resume && PAD_justReleased(BTN_RESUME)) {
+			int in_recents = exactMatch(top->path, FAUX_RECENT_PATH);
+			if (total>0 && in_recents && PAD_justPressed(BTN_A)) {
+				// from the save state, or from the save file: asked when there is a state
+				int answer = can_resume ? Larry_recentHow(entry) : 'X';
+				if (answer != 'B') {
+					should_resume = answer == 'A';
+					Entry_open(entry);
+				}
+				dirty = 1;
+				if (top->entries->count > 0) readyResume(top->entries->items[top->selected]);
+			}
+			else if (total>0 && in_recents && PAD_justPressed(BTN_X)) {
+				Larry_deleteRecent(top);
+				total = top->entries->count;
+				selected = top->selected;
+				dirty = 1;
+				if (total>0) readyResume(top->entries->items[top->selected]);
+			}
+			else if (total>0 && in_recents && PAD_justPressed(BTN_Y)) {
+				Larry_gameInfo(entry);
+				dirty = 1;
+			}
+			else if (total>0 && !in_recents && can_resume && PAD_justReleased(BTN_RESUME)) {
 				should_resume = 1;
 				Entry_open(entry);
 
@@ -4017,13 +4122,6 @@ int main (int argc, char *argv[]) {
 				}
 				dirty = 1;
 
-				if (total>0) readyResume(top->entries->items[top->selected]);
-			}
-			else if (total>0 && PAD_justPressed(BTN_Y) && exactMatch(top->path, FAUX_RECENT_PATH)) {
-				Larry_deleteRecent(top);
-				total = top->entries->count;
-				selected = top->selected;
-				dirty = 1;
 				if (total>0) readyResume(top->entries->items[top->selected]);
 			}
 			else if (total>0 && PAD_justPressed(BTN_Y) && Larry_platformForDir(top->path)) {
@@ -4456,6 +4554,9 @@ int main (int argc, char *argv[]) {
 				// buttons
 				if (show_setting && !GetHDMI()) GFX_blitHardwareHints(screen, show_setting);
 				else if (Larry_blitToast(screen)) {} // the save just sent to RomM
+				else if (exactMatch(top->path, FAUX_RECENT_PATH)) {
+					if (total > 0) GFX_blitButtonGroup((char*[]){ "Y","INFO", "X","DELETE", NULL }, 0, screen, 0);
+				}
 				else if (can_resume) GFX_blitButtonGroup((char*[]){ "X","RESUME",  NULL }, 0, screen, 0);
 				else if (stack->count > 1) {} // in a list of games only RESUME is worth the space
 				else GFX_blitButtonGroup((char*[]){
@@ -4473,7 +4574,7 @@ int main (int argc, char *argv[]) {
 						GFX_blitButtonGroup((char*[]){ "Y", Larry_sortReadyFirst() ? "A-Z" : "READY", "B","BACK", "A","OPEN", NULL }, 2, screen, 1);
 					}
 					else if (exactMatch(top->path, FAUX_RECENT_PATH)) {
-						GFX_blitButtonGroup((char*[]){ "Y","DELETE", "B","BACK", "A","OPEN", NULL }, 2, screen, 1);
+						GFX_blitButtonGroup((char*[]){ "B","BACK", "A","PLAY", NULL }, 1, screen, 1);
 					}
 					else if (stack->count>1) {
 						GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OPEN", NULL }, 1, screen, 1);
