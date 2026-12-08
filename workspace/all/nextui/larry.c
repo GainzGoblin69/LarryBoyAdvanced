@@ -984,7 +984,8 @@ int Larry_loadGames(LarryPlatform* platform, LarryGame** out) {
 		LarryGame* game = &games[count++];
 		game->rom_id = rom_id;
 		game->name = dupField(fields[1]);
-		game->downloaded = fields[2][0] == '1' && fields[3][0] != '\0';
+		game->downloaded = fields[2][0] == '1' && fields[3][0] != '\0'
+			&& access(fields[3], F_OK) == 0; // not deleted since
 		game->local_path = dupField(fields[3]);
 		game->art_path = dupField(fields[4]);
 		game->file_name = dupField(fields[6]);

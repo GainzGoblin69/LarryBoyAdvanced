@@ -3477,6 +3477,106 @@ static void Larry_toggleSort(Directory* dir) {
 	if (dir->start < 0) dir->start = 0;
 }
 
+// Deletes a folder and everything in it. Returns 0 when all of it went.
+static int Larry_removeTree(const char* path) {
+	struct stat info;
+	if (lstat(path, &info) != 0) return -1;
+	if (!S_ISDIR(info.st_mode)) return unlink(path);
+	DIR* dir = opendir(path);
+	if (!dir) return -1;
+	int failed = 0;
+	struct dirent* item;
+	while ((item = readdir(dir))) {
+		if (!strcmp(item->d_name, ".") || !strcmp(item->d_name, "..")) continue;
+		char child[MAX_PATH];
+		snprintf(child, sizeof(child), "%s/%s", path, item->d_name);
+		if (Larry_removeTree(child) != 0) failed = 1;
+	}
+	closedir(dir);
+	if (rmdir(path) != 0) failed = 1;
+	return failed ? -1 : 0;
+}
+
+// Y in Recently Played: deletes the selected game from the card, after
+// asking. A game that is a file in its console's folder goes as that file; one
+// laid out in a folder of its own there (discs and their playlist) goes as the
+// folder. Saves and save states stay, here and on RomM, and a game from RomM
+// can be downloaded again from its console's list. Returns 1 when deleted.
+static int Larry_deleteRecent(Directory* dir) {
+	if (!dir->entries->count) return 0;
+	Entry* entry = dir->entries->items[dir->selected];
+
+	char body[LARRY_TEXT + 256];
+	snprintf(body, sizeof(body),
+		"Delete %s from this device?\n\nYour saves stay, here and on RomM. "
+		"A game from RomM can be downloaded again from its console's list.", entry->name);
+	if (!Larry_ask("Delete game", body, (char*[]){ "B", "CANCEL", "A", "DELETE", NULL })) return 0;
+
+	// what goes: the file, or the game's own folder in its console's folder
+	char target[MAX_PATH];
+	snprintf(target, sizeof(target), "%s", entry->path);
+	char parent[MAX_PATH];
+	snprintf(parent, sizeof(parent), "%s", entry->path);
+	char* slash = strrchr(parent, '/');
+	if (slash) {
+		*slash = '\0';
+		char grand[MAX_PATH];
+		snprintf(grand, sizeof(grand), "%s", parent);
+		char* up = strrchr(grand, '/');
+		if (up) {
+			*up = '\0';
+			if (exactMatch(grand, ROMS_PATH) || !strcmp(grand, ROMS_PATH "/")) {
+				// parent is the console's folder: just the file
+			}
+			else {
+				char* top_slash = strrchr(grand, '/');
+				if (top_slash) {
+					*top_slash = '\0';
+					if (exactMatch(grand, ROMS_PATH)) snprintf(target, sizeof(target), "%s", parent);
+				}
+			}
+		}
+	}
+
+	char name[LARRY_TEXT];
+	snprintf(name, sizeof(name), "%s", entry->name);
+	if (Larry_removeTree(target) != 0 && exists(target)) {
+		snprintf(body, sizeof(body), "%s could not be deleted.", name);
+		Larry_tell("Delete game", body);
+		return 0;
+	}
+
+	// out of Recently Played: the game, and anything else that was in its folder
+	size_t sd = strlen(SDCARD_PATH);
+	const char* gone = target + sd;
+	size_t gone_len = strlen(gone);
+	for (int i = recents->count - 1; i >= 0; i--) {
+		Recent* recent = recents->items[i];
+		if (!strncmp(recent->path, gone, gone_len) && (recent->path[gone_len] == '\0' || recent->path[gone_len] == '/')) {
+			Array_remove(recents, recent);
+			Recent_free(recent);
+		}
+	}
+	saveRecents();
+
+	int selected = dir->selected;
+	EntryArray_free(dir->entries);
+	dir->entries = getRecents();
+	IntArray_free(dir->alphas);
+	dir->alphas = IntArray_new();
+	Directory_index(dir);
+	int total = dir->entries->count;
+	if (selected >= total) selected = total - 1;
+	if (selected < 0) selected = 0;
+	dir->selected = selected;
+	dir->end = dir->start + MAIN_ROW_COUNT;
+	if (dir->end > total) dir->end = total;
+	dir->start = dir->end - MAIN_ROW_COUNT;
+	if (dir->start < 0) dir->start = 0;
+	if (dir->selected < dir->start) dir->start = dir->selected;
+	return 1;
+}
+
 // Larry Boy Advanced: a line along the bottom left of the menu, in place of
 // the button hints there, for a few seconds: what happened to the save of
 // the game just quit.
@@ -3917,6 +4017,13 @@ int main (int argc, char *argv[]) {
 				}
 				dirty = 1;
 
+				if (total>0) readyResume(top->entries->items[top->selected]);
+			}
+			else if (total>0 && PAD_justPressed(BTN_Y) && exactMatch(top->path, FAUX_RECENT_PATH)) {
+				Larry_deleteRecent(top);
+				total = top->entries->count;
+				selected = top->selected;
+				dirty = 1;
 				if (total>0) readyResume(top->entries->items[top->selected]);
 			}
 			else if (total>0 && PAD_justPressed(BTN_Y) && Larry_platformForDir(top->path)) {
@@ -4364,6 +4471,9 @@ int main (int argc, char *argv[]) {
 				else {
 					if (stack->count>1 && Larry_platformForDir(top->path)) {
 						GFX_blitButtonGroup((char*[]){ "Y", Larry_sortReadyFirst() ? "A-Z" : "READY", "B","BACK", "A","OPEN", NULL }, 2, screen, 1);
+					}
+					else if (exactMatch(top->path, FAUX_RECENT_PATH)) {
+						GFX_blitButtonGroup((char*[]){ "Y","DELETE", "B","BACK", "A","OPEN", NULL }, 2, screen, 1);
 					}
 					else if (stack->count>1) {
 						GFX_blitButtonGroup((char*[]){ "B","BACK", "A","OPEN", NULL }, 1, screen, 1);
