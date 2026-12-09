@@ -2867,10 +2867,13 @@ static void Larry_rebuildRootKeeping(const char* path) {
 static int Larry_watchContracts(void) {
 	static Uint32 checked_at = 0;
 	static time_t seen_mtime = 0;
-	static int refreshed = 0;
-	if (!refreshed && PWR_isOnline()) {
-		// once a launch (so after every game too), if not done in the last 10 minutes
-		refreshed = 1;
+	static int tries = 0;
+	static Uint32 tried_at = 0;
+	if (tries < 5 && (!tried_at || SDL_GetTicks() - tried_at > 90000) && PWR_isOnline()) {
+		// each launch (so after every game too), if not done in the last 10
+		// minutes; tried again a few times when it didn't work (Wi-Fi just up)
+		tries++;
+		tried_at = SDL_GetTicks();
 		Larry_refreshContractsInBackground(600);
 	}
 	if (stack->count != 1 || !top) return 0;
