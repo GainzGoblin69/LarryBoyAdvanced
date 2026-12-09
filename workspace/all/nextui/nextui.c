@@ -3246,7 +3246,12 @@ static void Larry_timeLeft(long long end, char* out, size_t size) {
 	long long left = end / 1000 - (long long)time(NULL);
 	if (left < 60) { snprintf(out, size, "Ending now"); return; }
 	long long days = left / 86400, hours = (left % 86400) / 3600, minutes = (left % 3600) / 60;
-	if (days > 0) snprintf(out, size, "%lld day%s %lld hour%s left", days, days == 1 ? "" : "s", hours, hours == 1 ? "" : "s");
+	// long ones in years and months (RomM TV's months are 30 days, its years 365)
+	long long years = days / 365, months = (days % 365) / 30;
+	if (years > 0 && months > 0) snprintf(out, size, "%lld year%s %lld month%s left", years, years == 1 ? "" : "s", months, months == 1 ? "" : "s");
+	else if (years > 0) snprintf(out, size, "%lld year%s left", years, years == 1 ? "" : "s");
+	else if (days >= 60) snprintf(out, size, "%lld months %lld day%s left", days / 30, days % 30, days % 30 == 1 ? "" : "s");
+	else if (days > 0) snprintf(out, size, "%lld day%s %lld hour%s left", days, days == 1 ? "" : "s", hours, hours == 1 ? "" : "s");
 	else if (hours > 0) snprintf(out, size, "%lld hour%s %lld min left", hours, hours == 1 ? "" : "s", minutes);
 	else snprintf(out, size, "%lld minute%s left", minutes, minutes == 1 ? "" : "s");
 }
@@ -3271,8 +3276,9 @@ static void Larry_drawContract(LarryContracts* all, int index, const char* note)
 	char line[512];
 	char left[64];
 	Larry_timeLeft(c->end, left, sizeof(left));
-	snprintf(line, sizeof(line), "%s%s%s", c->platform[0] ? c->platform : "", c->platform[0] ? "  ·  " : "", left);
-	Larry_textAt(font.small, line, dim, margin, y, width, 0);
+	// time left in full on the right; the console gets what room is left
+	int left_w = Larry_textAt(font.small, left, text, margin + width, y, width, 1);
+	Larry_textAt(font.small, c->platform, dim, margin, y, width - left_w - SCALE1(PADDING * 2), 0);
 	y += TTF_FontHeight(font.small) + SCALE1(PADDING / 2);
 	snprintf(line, sizeof(line), "Payout: %s", c->reward[0] ? c->reward : "-");
 	Larry_textAt(font.small, line, text, margin, y, width, 0);
