@@ -8,6 +8,8 @@
 #include <unistd.h>
 #include <fcntl.h>
 #include <signal.h>
+#include <time.h>
+#include <strings.h>
 #include <libgen.h>  // For dirname()
 #include "defines.h"
 #include "api.h"
@@ -902,6 +904,11 @@ static Array* getRoot(void) {
 
 	// Larry Boy Advanced: refreshing the RomM library, and the first setup
 	if (Larry_installed()) {
+		// Contracts: only while one of RomM TV's contracts is running
+		LarryContracts* contracts = calloc(1, sizeof(LarryContracts));
+		if (contracts && Larry_readContracts(LARRY_CONTRACTS_FILE, contracts) > 0)
+			Array_push(root, Entry_newNamed(LARRY_CONTRACTS_PATH, ENTRY_PAK, LARRY_CONTRACTS_NAME));
+		free(contracts);
 		Array_push(root, Entry_newNamed(LARRY_SYNC_PATH, ENTRY_PAK, LARRY_SYNC_NAME));
 		Array_push(root, Entry_newNamed(LARRY_UPDATE_PATH, ENTRY_PAK, LARRY_UPDATE_NAME));
 		Array_push(root, Entry_newNamed(LARRY_FILES_PATH, ENTRY_PAK, LARRY_FILES_NAME));
@@ -1696,7 +1703,13 @@ static void Larry_fileAccess(void);
 static void Larry_controllerMode(void);
 static void Larry_applySetupFiles(void);
 
+static void Larry_contracts(void);
+
 static void Entry_open(Entry* self) {
+	if (self->type==ENTRY_PAK && exactMatch(self->path, LARRY_CONTRACTS_PATH)) {
+		Larry_contracts();
+		return;
+	}
 	if (self->type==ENTRY_PAK && exactMatch(self->path, LARRY_SYNC_PATH)) {
 		Larry_syncLibrary();
 		return;
@@ -2826,6 +2839,58 @@ static void Larry_rebuildMenu(void) {
 	}
 }
 
+// Opens the top menu again (to add or drop Contracts), staying on the item
+// the player was on: path, or the one selected now.
+static void Larry_rebuildRootKeeping(const char* path) {
+	char keep[MAX_PATH] = "";
+	if (path) snprintf(keep, sizeof(keep), "%s", path);
+	else if (top && top->entries->count) snprintf(keep, sizeof(keep), "%s", ((Entry*)top->entries->items[top->selected])->path);
+	int was_selected = top ? top->selected : 0;
+	DirectoryArray_free(stack);
+	stack = Array_new();
+	top = NULL;
+	openDirectory(SDCARD_PATH, 0);
+	int total = top->entries->count;
+	int index = keep[0] ? EntryArray_indexOf(top->entries, keep) : -1;
+	if (index < 0) index = was_selected < total ? was_selected : total - 1;
+	if (index < 0) index = 0;
+	top->selected = index;
+	top->end = index + 1 > MAIN_ROW_COUNT ? index + 1 : MAIN_ROW_COUNT;
+	if (top->end > total) top->end = total;
+	top->start = top->end - MAIN_ROW_COUNT;
+	if (top->start < 0) top->start = 0;
+}
+
+// The top menu shows Contracts only while one is running. A refresh in the
+// background (after starting, and after games) may change that: looked at
+// every few seconds, while the top menu is open. Returns 1 when it changed.
+static int Larry_watchContracts(void) {
+	static Uint32 checked_at = 0;
+	static time_t seen_mtime = 0;
+	static int refreshed = 0;
+	if (!refreshed && PWR_isOnline()) {
+		// once a launch (so after every game too), if not done in the last 10 minutes
+		refreshed = 1;
+		Larry_refreshContractsInBackground(600);
+	}
+	if (stack->count != 1 || !top) return 0;
+	Uint32 now = SDL_GetTicks();
+	if (checked_at && now - checked_at < 3000) return 0;
+	checked_at = now;
+	struct stat info;
+	time_t mtime = stat(LARRY_CONTRACTS_FILE, &info) == 0 ? info.st_mtime : 0;
+	int shown = EntryArray_indexOf(top->entries, LARRY_CONTRACTS_PATH) >= 0;
+	if (mtime == seen_mtime && !shown) return 0;
+	seen_mtime = mtime;
+	LarryContracts* all = calloc(1, sizeof(LarryContracts));
+	if (!all) return 0;
+	int running = Larry_readContracts(LARRY_CONTRACTS_FILE, all) > 0;
+	free(all);
+	if (running == shown) return 0;
+	Larry_rebuildRootKeeping(NULL);
+	return 1;
+}
+
 // Brings the catalog up to date with the server, linking first if need be.
 // Returns 1 when the library synced.
 static int Larry_syncNow(void) {
@@ -3155,6 +3220,156 @@ static void Larry_controllerMode(void) {
 		Larry_tell(LARRY_PAD_NAME, why);
 	}
 	Larry_musicPlay();
+}
+
+// ---- Contracts: the challenges RomM TV keeps on the server, to look at
+
+// Text in one line, cut to width; right-aligned from x when right is set.
+// Returns the width drawn.
+static int Larry_textAt(TTF_Font* f, const char* text, SDL_Color color, int x, int y, int width, int right) {
+	if (!text || !text[0] || width <= 0) return 0;
+	SDL_Surface* rendered = TTF_RenderUTF8_Blended(f, text, color);
+	if (!rendered) return 0;
+	int w = rendered->w < width ? rendered->w : width;
+	SDL_Rect from = { 0, 0, w, rendered->h };
+	SDL_Rect to = { right ? x - w : x, y, w, rendered->h };
+	SDL_BlitSurface(rendered, &from, screen, &to);
+	SDL_FreeSurface(rendered);
+	return w;
+}
+
+// "2 days 5 hours left", "40 minutes left".
+static void Larry_timeLeft(long long end, char* out, size_t size) {
+	long long left = end / 1000 - (long long)time(NULL);
+	if (left < 60) { snprintf(out, size, "Ending now"); return; }
+	long long days = left / 86400, hours = (left % 86400) / 3600, minutes = (left % 3600) / 60;
+	if (days > 0) snprintf(out, size, "%lld day%s %lld hour%s left", days, days == 1 ? "" : "s", hours, hours == 1 ? "" : "s");
+	else if (hours > 0) snprintf(out, size, "%lld hour%s %lld min left", hours, hours == 1 ? "" : "s", minutes);
+	else snprintf(out, size, "%lld minute%s left", minutes, minutes == 1 ? "" : "s");
+}
+
+static void Larry_drawContract(LarryContracts* all, int index, const char* note) {
+	LarryContract* c = &all->items[index];
+	GFX_clearLayers(LAYER_ALL);
+	GFX_clear(screen);
+
+	int margin = SCALE1(PADDING * 3);
+	int width = screen->w - margin * 2;
+	SDL_Color text = uintToColour(THEME_COLOR4_255);
+	SDL_Color dim = { text.r * 2 / 3, text.g * 2 / 3, text.b * 2 / 3, 255 };
+	Uint32 bar_back = SDL_MapRGB(screen->format, text.r / 4, text.g / 4, text.b / 4);
+	Uint32 bar_fill = SDL_MapRGB(screen->format, 0xE5, 0xB5, 0x30); // RomM TV's contract gold
+	Uint32 bar_text = SDL_MapRGB(screen->format, text.r, text.g, text.b);
+
+	int y = margin;
+	Larry_textAt(font.large, c->game, text, margin, y, width, 0);
+	y += TTF_FontHeight(font.large);
+
+	char line[512];
+	char left[64];
+	Larry_timeLeft(c->end, left, sizeof(left));
+	snprintf(line, sizeof(line), "%s%s%s", c->platform[0] ? c->platform : "", c->platform[0] ? "  ·  " : "", left);
+	Larry_textAt(font.small, line, dim, margin, y, width, 0);
+	y += TTF_FontHeight(font.small) + SCALE1(PADDING / 2);
+	snprintf(line, sizeof(line), "Payout: %s", c->reward[0] ? c->reward : "-");
+	Larry_textAt(font.small, line, text, margin, y, width, 0);
+	y += TTF_FontHeight(font.small) + SCALE1(PADDING * 2);
+
+	int bottom = screen->h - SCALE1(PILL_SIZE + PADDING * 2);
+	if (c->standing_count == 0) {
+		char body[1024];
+		snprintf(body, sizeof(body), "%s\n\n%s", c->players,
+			all->with_progress
+				? "RetroAchievements didn't answer, so progress isn't shown."
+				: "To see everyone's progress, add your RetroAchievements web API key to retroachievements.txt as a line:  web api key: YOURKEY");
+		char wrapped[1024];
+		Larry_wrap(font.small, body, wrapped, sizeof(wrapped), width);
+		GFX_blitMessage(font.small, wrapped, screen, &(SDL_Rect){ margin, y, width, bottom - y });
+	}
+	else {
+		int row_h = TTF_FontHeight(font.medium) + SCALE1(8) + TTF_FontHeight(font.tiny) + SCALE1(PADDING);
+		for (int i = 0; i < c->standing_count && y + row_h <= bottom + SCALE1(PADDING); i++) {
+			LarryStanding* st = &c->standings[i];
+			int mine = all->me[0] && !strcasecmp(st->user, all->me);
+			char name[128];
+			snprintf(name, sizeof(name), "%d. %s%s", i + 1, st->user, mine ? " (you)" : "");
+			char score[96];
+			if (st->finished) snprintf(score, sizeof(score), "FINISHED");
+			else if (!strcmp(st->unit, "milestones")) snprintf(score, sizeof(score), "%d / %d milestones", st->score, st->total);
+			else snprintf(score, sizeof(score), "%d / %d pts", st->score, st->total);
+			int score_w = Larry_textAt(font.medium, score, i == 0 ? text : dim, margin + width, y, width / 2, 1);
+			Larry_textAt(font.medium, name, text, margin, y, width - score_w - SCALE1(PADDING), 0);
+			y += TTF_FontHeight(font.medium);
+
+			int bar_h = SCALE1(6);
+			int fill = st->finished ? width : (st->total > 0 ? (int)((long long)width * st->score / st->total) : 0);
+			if (fill > width) fill = width;
+			SDL_FillRect(screen, &(SDL_Rect){ margin, y + SCALE1(1), width, bar_h }, bar_back);
+			if (fill > 0) SDL_FillRect(screen, &(SDL_Rect){ margin, y + SCALE1(1), fill, bar_h }, mine ? bar_text : bar_fill);
+			y += SCALE1(8);
+			if (st->presence[0]) Larry_textAt(font.tiny, st->presence, dim, margin, y, width, 0);
+			y += TTF_FontHeight(font.tiny) + SCALE1(PADDING);
+		}
+	}
+
+	// which one, of how many, or why it's from before
+	char footer[128];
+	if (note && note[0]) snprintf(footer, sizeof(footer), "%s", note);
+	else if (all->count > 1) snprintf(footer, sizeof(footer), "< %d of %d >", index + 1, all->count);
+	else footer[0] = '\0';
+	if (footer[0]) Larry_textAt(font.small, footer, dim, margin, bottom + SCALE1(PADDING), width / 2, 0);
+	GFX_blitButtonGroup((char*[]){ "B", "BACK", NULL }, 0, screen, 1);
+	GFX_flip(screen);
+}
+
+static void Larry_rebuildRootKeeping(const char* path);
+
+static void Larry_contracts(void) {
+	char note[128] = "";
+	if (Larry_waitOnline(5, "Updating contracts needs Wi-Fi.")) {
+		const char* args[] = { "contracts", NULL };
+		LarryJob result;
+		int code = Larry_run(LARRY_CONTRACTS_NAME, args, &result);
+		if (code == LARRY_EXIT_CANCELLED) return;
+		if (code != LARRY_EXIT_OK) snprintf(note, sizeof(note), "Couldn't update: as last seen");
+	}
+	else snprintf(note, sizeof(note), "Offline: as last seen");
+
+	LarryContracts* all = calloc(1, sizeof(LarryContracts));
+	if (!all) return;
+	if (Larry_readContracts(LARRY_CONTRACTS_FILE, all) == 0) {
+		free(all);
+		Larry_tell(LARRY_CONTRACTS_NAME, "No contracts are running right now.");
+		Larry_rebuildRootKeeping(NULL); // and Contracts leaves the menu
+		return;
+	}
+
+	int index = 0;
+	int dirty = 1;
+	Uint32 drawn = 0;
+	PAD_reset();
+	while (1) {
+		GFX_startFrame();
+		PAD_poll();
+		if (PAD_justPressed(BTN_B)) break;
+		if (all->count > 1 && (PAD_justRepeated(BTN_RIGHT) || PAD_justPressed(BTN_R1))) {
+			index = (index + 1) % all->count;
+			dirty = 1;
+		}
+		if (all->count > 1 && (PAD_justRepeated(BTN_LEFT) || PAD_justPressed(BTN_L1))) {
+			index = (index + all->count - 1) % all->count;
+			dirty = 1;
+		}
+		if (SDL_GetTicks() - drawn > 30000) dirty = 1; // the time left moves on
+		if (dirty) {
+			Larry_drawContract(all, index, note);
+			drawn = SDL_GetTicks();
+			dirty = 0;
+		}
+		GFX_sync();
+	}
+	free(all);
+	Larry_afterModal();
 }
 
 // Check for Updates: asks GitHub for the newest release, and if it is a
@@ -3806,6 +4021,7 @@ int main (int argc, char *argv[]) {
 
 		PWR_update(&dirty, &show_setting, Larry_musicBeforeSleep, Larry_musicAfterSleep);
 		if (Larry_pollToast()) dirty = 1;
+		if (currentScreen == SCREEN_GAMELIST && Larry_watchContracts()) dirty = 1;
 
 		// user-assignable buttons, handled before the per-screen input so they work
 		// from the game list, the game switcher and the quick menu alike.

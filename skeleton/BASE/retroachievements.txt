@@ -10,3 +10,7 @@
 
 username:
 password:
+
+# Optional: your RetroAchievements web API key, to see everyone's progress in
+# RomM TV contracts (retroachievements.org > Settings > Keys > Web API Key).
+web api key:

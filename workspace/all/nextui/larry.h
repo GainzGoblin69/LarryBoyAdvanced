@@ -53,6 +53,10 @@
 
 // Menu music: set up in music.txt, chosen from the main menu, played by a
 // player of its own while the menus are up.
+#define LARRY_CONTRACTS_PATH SDCARD_PATH "/.larry-contracts"
+#define LARRY_CONTRACTS_NAME "Contracts"
+#define LARRY_CONTRACTS_FILE LARRY_HOME "/contracts.tsv"
+
 #define LARRY_MUSIC_FILE SDCARD_PATH "/music.txt"
 #define LARRY_MUSIC_CHOICE LARRY_HOME "/music-choice"
 #define LARRY_MUSIC_PLAYER SYSTEM_PATH "/bin/larry-music.elf"
@@ -152,6 +156,42 @@ int Larry_readRAFile(const char* path, char* username, size_t username_size, cha
 #define LARRY_PUSH_RESULT "/tmp/larry-push.done"
 // Reads that result into a line to show, and clears it. Returns 1 when there
 // is something to show.
+// Contracts: the challenges between friends RomM TV keeps on the RomM server,
+// as larry-sync's contracts command last wrote them (running ones only).
+#define LARRY_CONTRACTS_MAX 12
+#define LARRY_STANDINGS_MAX 8
+typedef struct LarryStanding {
+	char user[64];
+	int score;
+	int total;
+	char unit[16]; // "milestones" or "points"
+	int finished;
+	char presence[160];
+} LarryStanding;
+typedef struct LarryContract {
+	int id;
+	char game[160];
+	char platform[64];
+	char reward[200];
+	long long start; // epoch millis
+	long long end;
+	char players[256];
+	int standing_count;
+	LarryStanding standings[LARRY_STANDINGS_MAX];
+} LarryContract;
+typedef struct LarryContracts {
+	long long updated; // epoch millis
+	int with_progress; // a RetroAchievements web API key was there
+	char me[64];
+	int count;
+	LarryContract items[LARRY_CONTRACTS_MAX];
+} LarryContracts;
+// Reads the file; returns how many contracts are still running now.
+int Larry_readContracts(const char* path, LarryContracts* out);
+// Starts larry-sync's contracts command in the background when the file is
+// older than max_age seconds (or missing). It is never the launcher's child.
+void Larry_refreshContractsInBackground(int max_age);
+
 int Larry_readPushResult(const char* path, char* message, size_t size);
 
 // Which music music.txt sets up: game soundtracks, and Johnny Music.

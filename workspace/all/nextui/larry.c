@@ -12,6 +12,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "utils.h"
@@ -1205,3 +1206,91 @@ void LarryJob_free(LarryJob* job) {
 	pthread_mutex_destroy(&job->lock);
 	free(job);
 }
+
+// ---- Contracts
+
+static void copyField(char* out, size_t size, const char* in) {
+	snprintf(out, size, "%s", in ? in : "");
+}
+
+int Larry_readContracts(const char* path, LarryContracts* out) {
+	memset(out, 0, sizeof(*out));
+	FILE* file = fopen(path, "r");
+	if (!file) return 0;
+	long long now = (long long)time(NULL) * 1000LL;
+	char line[2048];
+	while (fgets(line, sizeof(line), file)) {
+		line[strcspn(line, "\r\n")] = '\0';
+		char* fields[10] = { 0 };
+		int n = 0;
+		char* cursor = line;
+		while (n < 10) {
+			fields[n++] = cursor;
+			char* tab = strchr(cursor, '\t');
+			if (!tab) break;
+			*tab = '\0';
+			cursor = tab + 1;
+		}
+		if (!strcmp(fields[0], "#") && n >= 4) {
+			out->updated = atoll(fields[1]);
+			out->with_progress = atoi(fields[2]);
+			copyField(out->me, sizeof(out->me), fields[3]);
+		}
+		else if (!strcmp(fields[0], "C") && n >= 8) {
+			if (out->count >= LARRY_CONTRACTS_MAX) continue;
+			long long end = atoll(fields[6]);
+			if (end <= now) continue; // ran out since it was written
+			LarryContract* c = &out->items[out->count++];
+			c->id = atoi(fields[1]);
+			copyField(c->game, sizeof(c->game), fields[2]);
+			copyField(c->platform, sizeof(c->platform), fields[3]);
+			copyField(c->reward, sizeof(c->reward), fields[4]);
+			c->start = atoll(fields[5]);
+			c->end = end;
+			copyField(c->players, sizeof(c->players), fields[7]);
+		}
+		else if (!strcmp(fields[0], "S") && n >= 8) {
+			int id = atoi(fields[1]);
+			for (int i = 0; i < out->count; i++) {
+				LarryContract* c = &out->items[i];
+				if (c->id != id || c->standing_count >= LARRY_STANDINGS_MAX) continue;
+				LarryStanding* st = &c->standings[c->standing_count++];
+				copyField(st->user, sizeof(st->user), fields[2]);
+				st->score = atoi(fields[3]);
+				st->total = atoi(fields[4]);
+				copyField(st->unit, sizeof(st->unit), fields[5]);
+				st->finished = atoi(fields[6]);
+				copyField(st->presence, sizeof(st->presence), fields[7]);
+				break;
+			}
+		}
+	}
+	fclose(file);
+	return out->count;
+}
+
+void Larry_refreshContractsInBackground(int max_age) {
+	if (!Larry_installed() || !Larry_isPaired()) return;
+	struct stat info;
+	if (stat(LARRY_CONTRACTS_FILE, &info) == 0 && time(NULL) - info.st_mtime < max_age) return;
+
+	pid_t pid = fork();
+	if (pid < 0) return;
+	if (pid == 0) {
+		setsid();
+		if (fork() != 0) _exit(0);
+		int null = open("/dev/null", O_RDWR);
+		if (null >= 0) {
+			dup2(null, STDIN_FILENO);
+			dup2(null, STDOUT_FILENO);
+			dup2(null, STDERR_FILENO);
+		}
+		for (int fd = 3; fd < 256; fd++) close(fd);
+		signal(SIGPIPE, SIG_DFL);
+		signal(SIGCHLD, SIG_DFL);
+		execl(LARRY_WRAPPER, LARRY_WRAPPER, "contracts", (char*)NULL);
+		_exit(127);
+	}
+	while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) {}
+}
+
