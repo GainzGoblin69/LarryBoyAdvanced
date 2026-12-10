@@ -1,6 +1,7 @@
 // Larry Boy Advanced: in the game's achievements, an achievement's comments
 // from RetroAchievements and the game's RomM TV contract. See ma_larryra.h.
 
+#define _GNU_SOURCE
 #include "ma_larryra.h"
 
 #include <stdio.h>
@@ -12,6 +13,7 @@
 #include "defines.h"
 #include "api.h"
 #include "ra_integration.h"
+#include "ma_internal.h"
 #include "../nextui/larry.h"
 
 #define COMMENTS_FILE "/tmp/larry-comments.tsv"
