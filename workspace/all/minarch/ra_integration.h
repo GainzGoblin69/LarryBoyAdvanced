@@ -82,6 +82,11 @@ const char* RA_getUserDisplayName(void);
 const char* RA_getGameTitle(void);
 
 /**
+ * The loaded game's RetroAchievements id, 0 when none is loaded.
+ */
+uint32_t RA_getGameId(void);
+
+/**
  * Get achievement summary for current game.
  * @param unlocked Output: number of achievements unlocked
  * @param total Output: total number of achievements
