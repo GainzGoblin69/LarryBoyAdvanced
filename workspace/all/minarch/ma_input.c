@@ -216,6 +216,23 @@ void input_poll_callback(void) {
 		//  && !PWR_ignoreSettingInput(btn, show_setting)
 	}
 
+#ifdef BTN_FN1
+	// Larry Boy Advanced, on the Brick: the two lit pill buttons are the
+	// game's SELECT and START. The bottom row's middle button is only for
+	// hot keys (with keymon: brightness, music), and its right one opens the
+	// game's achievements, then back to the game.
+	if (BTN_FN1 == BTN_L3) {
+		buttons &= ~((1 << RETRO_DEVICE_ID_JOYPAD_SELECT) | (1 << RETRO_DEVICE_ID_JOYPAD_START)
+			| (1 << RETRO_DEVICE_ID_JOYPAD_L3) | (1 << RETRO_DEVICE_ID_JOYPAD_R3));
+		if (PAD_isPressed(BTN_L3)) buttons |= 1 << RETRO_DEVICE_ID_JOYPAD_SELECT;
+		if (PAD_isPressed(BTN_R3)) buttons |= 1 << RETRO_DEVICE_ID_JOYPAD_START;
+		if (PAD_justPressed(BTN_START) && !PAD_isPressed(BTN_MENU)) {
+			larry_open_achievements = 1;
+			show_menu = 1;
+		}
+	}
+#endif
+
 }
 int16_t input_state_callback(unsigned port, unsigned device, unsigned index, unsigned id) {
 	if (port==0 && device==RETRO_DEVICE_JOYPAD && index==0) {

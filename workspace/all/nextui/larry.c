@@ -1248,6 +1248,10 @@ int Larry_readContracts(const char* path, LarryContracts* out) {
 			c->start = atoll(fields[5]);
 			c->end = end;
 			copyField(c->players, sizeof(c->players), fields[7]);
+			if (n >= 10) {
+				c->rom_id = atoi(fields[8]);
+				c->ra_game_id = atoi(fields[9]);
+			}
 		}
 		else if (!strcmp(fields[0], "S") && n >= 8) {
 			int id = atoi(fields[1]);

@@ -3024,11 +3024,11 @@ static uint16_t Larry_padButtons(uint32_t pressed, int mode) {
 	if (pressed & BTN_R1) bits |= 1 << 7;
 	if (pressed & BTN_L2) bits |= 1 << 8;
 	if (pressed & BTN_R2) bits |= 1 << 9;
-	if (pressed & BTN_SELECT) bits |= 1 << 10;
-	if (pressed & BTN_START) bits |= 1 << 11;
+	// SELECT and START are the Brick's two lit pill buttons, as in games;
+	// the bottom row's own SELECT and START still work too
+	if (pressed & (BTN_SELECT | BTN_L3)) bits |= 1 << 10;
+	if (pressed & (BTN_START | BTN_R3)) bits |= 1 << 11;
 	if (mode) bits |= 1 << 12;
-	if (pressed & BTN_L3) bits |= 1 << 13;
-	if (pressed & BTN_R3) bits |= 1 << 14;
 	return bits;
 }
 

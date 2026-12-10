@@ -176,6 +176,8 @@ typedef struct LarryContract {
 	long long start; // epoch millis
 	long long end;
 	char players[256];
+	int rom_id;     // the game in RomM
+	int ra_game_id; // the game on RetroAchievements
 	int standing_count;
 	LarryStanding standings[LARRY_STANDINGS_MAX];
 } LarryContract;

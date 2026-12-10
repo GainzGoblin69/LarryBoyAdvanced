@@ -88,6 +88,7 @@ extern SDL_Surface *screen;
 
 extern int quit;
 extern int show_menu;
+extern int larry_open_achievements;
 extern int newScreenshot;
 extern int fast_forward;
 extern int rewinding;

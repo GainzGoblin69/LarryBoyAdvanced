@@ -29,6 +29,7 @@ SDL_Surface* screen;
 int quit = 0;
 int newScreenshot = 0;
 int show_menu = 0;
+int larry_open_achievements = 0; // Larry Boy Advanced: Start opens the achievements
 int simple_mode = 0;
 enum retro_pixel_format fmt = RETRO_PIXEL_FORMAT_XRGB8888;
 

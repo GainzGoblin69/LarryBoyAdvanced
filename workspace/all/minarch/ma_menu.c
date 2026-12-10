@@ -18,6 +18,7 @@
 #include "ma_cheats.h"
 #include "ma_saves.h"
 #include "ma_romm.h"
+#include "ma_larryra.h"
 #include "ma_music.h"
 #include "ma_game.h"
 #include "ma_config.h"
@@ -244,6 +245,19 @@ static const rc_client_achievement_list_t* ach_menu_list = NULL;
 static const rc_client_achievement_t** ach_menu_achievements = NULL; // Flattened array for index lookup
 static int ach_menu_count = 0;
 static bool ach_filter_locked_only = false;  // Y button toggle: show all or locked only
+// Larry Boy Advanced: Y cycles how the list is shown
+enum { ACH_VIEW_DEFAULT, ACH_VIEW_UNLOCKED_FIRST, ACH_VIEW_LOCKED_FIRST, ACH_VIEW_LOCKED_ONLY, ACH_VIEW_COUNT };
+static int ach_view = ACH_VIEW_DEFAULT;
+static const char* ach_view_names[ACH_VIEW_COUNT] = { "DEFAULT ORDER", "UNLOCKED FIRST", "LOCKED FIRST", "LOCKED ONLY" };
+
+// A row's title, marked when the achievement can be missed for good.
+static const char* ach_rowTitle(const rc_client_achievement_t* ach, char* buf, size_t size) {
+	if (ach->type == RC_CLIENT_ACHIEVEMENT_TYPE_MISSABLE) {
+		snprintf(buf, size, "%s  (missable)", ach->title);
+		return buf;
+	}
+	return ach->title;
+}
 
 // Achievement sorting comparison function
 static int ach_compare_unlocked_first(const void* a, const void* b) {
@@ -252,6 +266,10 @@ static int ach_compare_unlocked_first(const void* a, const void* b) {
 	// Unlocked achievements come first
 	if (achA->unlocked != achB->unlocked) return achB->unlocked - achA->unlocked;
 	return 0;
+}
+
+static int ach_compare_locked_first(const void* a, const void* b) {
+	return -ach_compare_unlocked_first(a, b);
 }
 
 static int ach_compare_display_first(const void* a, const void* b) {
@@ -355,6 +373,10 @@ static int OptionAchievements_showDetail(MenuList* list, int i) {
 		} else if (PAD_justPressed(BTN_X)) {
 			// Toggle mute for this achievement
 			RA_toggleAchievementMute(ach->id);
+			dirty = 1;
+		} else if (PAD_justPressed(BTN_A)) {
+			// Larry Boy Advanced: what players say about it on RetroAchievements
+			LarryRA_comments(ach->id, ach->title);
 			dirty = 1;
 		} else if (PAD_justPressed(BTN_LEFT) || PAD_justRepeated(BTN_LEFT)) {
 			// Navigate to previous achievement (with wrap-around)
@@ -511,8 +533,9 @@ static int OptionAchievements_showDetail(MenuList* list, int i) {
 			}
 			
 			// Button hints - update based on current mute state
-			char* hints[] = {"X", is_muted ? "UNMUTE" : "MUTE", "B", "BACK", NULL};
-			GFX_blitButtonGroup(hints, 0, screen, 1);
+			char* hints[] = {"X", is_muted ? "UNMUTE" : "MUTE", NULL};
+			GFX_blitButtonGroup(hints, 0, screen, 0);
+			GFX_blitButtonGroup((char*[]){"B", "BACK", "A", "COMMENTS", NULL}, 1, screen, 1);
 			GFX_flip(screen);
 			dirty = 0;
 		}
@@ -623,6 +646,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 	// Show it when enabled so users understand why they only get softcore unlocks.
 	// Note: We intentionally show "Unsupported Game Version" so users know to find a supported ROM.
 	bool hide_unknown_emulator = !CFG_getRAHardcoreMode();
+	int has_contract = LarryRA_hasContract();
 
 	while (show_menu) {
 		GFX_startFrame();
@@ -630,6 +654,17 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 
 		// Rebuild filtered list only when filter changes
 		if (filter_dirty) {
+			ach_filter_locked_only = ach_view == ACH_VIEW_LOCKED_ONLY;
+			// the tail (below pinned challenges) in the view's order
+			{
+				const rc_client_achievement_t** tail = all_achievements + challenge_pin_count;
+				int tail_count = total_achievements - challenge_pin_count;
+				ach_sort_achievements(tail, tail_count);
+				if (tail_count > 1 && ach_view == ACH_VIEW_UNLOCKED_FIRST)
+					qsort((void*)tail, tail_count, sizeof(*tail), ach_compare_unlocked_first);
+				else if (tail_count > 1 && (ach_view == ACH_VIEW_LOCKED_FIRST || ach_view == ACH_VIEW_LOCKED_ONLY))
+					qsort((void*)tail, tail_count, sizeof(*tail), ach_compare_locked_first);
+			}
 			filtered_count = 0;
 			for (int j = 0; j < total_achievements; j++) {
 				// Skip "Unknown Emulator" warning when hardcore mode is disabled
@@ -645,6 +680,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 				if (ach_filter_locked_only) {
 					// No locked achievements when filter is on - revert filter
 					ach_filter_locked_only = false;
+					ach_view = ACH_VIEW_DEFAULT;
 					continue;  // Will rebuild with filter off
 				}
 				// No achievements at all after filtering - exit menu
@@ -731,11 +767,15 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 				dirty = 1;
 			}
 		} else if (PAD_justPressed(BTN_Y)) {
-			// Toggle filter: All <-> Locked Only
-			ach_filter_locked_only = !ach_filter_locked_only;
+			// Larry Boy Advanced: cycle the view (order, or locked only)
+			ach_view = (ach_view + 1) % ACH_VIEW_COUNT;
 			selected = 0;
 			start = 0;
 			filter_dirty = 1;
+		} else if (PAD_justPressed(BTN_R1) && has_contract) {
+			LarryRA_contract();
+			has_contract = LarryRA_hasContract();
+			dirty = 1;
 		}
 
 		if (dirty) {
@@ -802,7 +842,8 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 					// Calculate width needed for: badge + spacing + [mute icon] + [wifi icon] + title + padding
 					int badge_display_size = SCALE1(BUTTON_SIZE - 4);  // Badge sized to fit in row
 					int title_width = 0;
-					TTF_SizeUTF8(font.small, ach->title, &title_width, NULL);
+					char row_title[512];
+					TTF_SizeUTF8(font.small, ach_rowTitle(ach, row_title, sizeof(row_title)), &title_width, NULL);
 					int mute_width = 0;
 					if (is_muted) {
 						mute_width = SCALE1(10) + SCALE1(4);  // volume-mute icon + gap
@@ -865,7 +906,7 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 					}
 
 					// Title text
-					SDL_Surface* title_text = TTF_RenderUTF8_Blended(font.small, ach->title, text_color);
+					SDL_Surface* title_text = TTF_RenderUTF8_Blended(font.small, row_title, text_color);
 					SDL_BlitSurface(title_text, NULL, screen, &(SDL_Rect){
 						text_x,
 						oy + SCALE1((row * BUTTON_SIZE) + 1)
@@ -918,7 +959,8 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 					}
 
 					// Title text (white for unselected)
-					SDL_Surface* title_text = TTF_RenderUTF8_Blended(font.small, ach->title, COLOR_WHITE);
+					char row_title[512];
+					SDL_Surface* title_text = TTF_RenderUTF8_Blended(font.small, ach_rowTitle(ach, row_title, sizeof(row_title)), COLOR_WHITE);
 					SDL_BlitSurface(title_text, NULL, screen, &(SDL_Rect){
 						text_x,
 						oy + SCALE1((row * BUTTON_SIZE) + 1)
@@ -929,8 +971,10 @@ static int OptionAchievements_openMenu(MenuList* list, int i) {
 
 			// Button hints at bottom with dynamic Y and X button text
 			int selected_muted = (filtered_count > 0) ? RA_isAchievementMuted(filtered[selected]->id) : 0;
-			char* hints[] = {"Y", ach_filter_locked_only ? "SHOW ALL" : "SHOW LOCKED", "X", selected_muted ? "UNMUTE" : "MUTE", NULL};
-			GFX_blitButtonGroup(hints, 0, screen, 1);
+			char* hints[] = {"Y", (char*)ach_view_names[ach_view], "X", selected_muted ? "UNMUTE" : "MUTE", NULL};
+			GFX_blitButtonGroup(hints, 0, screen, 0);
+			if (has_contract) GFX_blitButtonGroup((char*[]){"R1", "CONTRACT", "A", "OPEN", NULL}, 1, screen, 1);
+			else GFX_blitButtonGroup((char*[]){"B", "BACK", "A", "OPEN", NULL}, 1, screen, 1);
 
 			GFX_flip(screen);
 			dirty = 0;
@@ -1836,6 +1880,15 @@ void Menu_loop(void) {
 
 	//set vid.blit to null for menu drawing no need for blitrender drawing
 	GFX_clearShaders();
+	// Larry Boy Advanced: Start in a game opens its achievements (or its
+	// contract) straight away, and closing them goes back to the game.
+	if (larry_open_achievements) {
+		larry_open_achievements = 0;
+		if (RA_isGameLoaded()) OptionAchievements_openMenu(NULL, 0);
+		else if (LarryRA_hasContract()) LarryRA_contract();
+		else Menu_message("No achievements for this game.\n\nSign in to RetroAchievements in Settings,\nor this version of the game isn't supported.", (char*[]){"B","BACK", NULL});
+		show_menu = 0;
+	}
 	while (show_menu) {
 
 		GFX_startFrame();
