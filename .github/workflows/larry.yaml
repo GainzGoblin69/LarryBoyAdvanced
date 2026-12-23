@@ -178,6 +178,7 @@ jobs:
           unzip -l "$ZIP" | grep -E 'MinUI.zip|romm-server.txt|Roms/' | head -20
           mkdir -p /tmp/payload && unzip -o -q "$ZIP" MinUI.zip -d /tmp/payload
           unzip -l /tmp/payload/MinUI.zip | grep -E 'larry|nextui.elf'
+          unzip -l /tmp/payload/MinUI.zip | grep 'larry-tools/Startup Speeder Upper.pak/speeder.sh'
           unzip -p /tmp/payload/MinUI.zip .system/larry-repo.txt
           echo "RELEASE_NAME=$(basename "$ZIP" -all.zip)" >> "$GITHUB_ENV"
 

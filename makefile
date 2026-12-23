@@ -109,6 +109,14 @@ endif
 		mkdir -p ./build/SYSTEM/$(PLATFORM)/lib/larry && \
 		cp ./workspace/$(PLATFORM)/larry/lib/* ./build/SYSTEM/$(PLATFORM)/lib/larry/; \
 	fi
+	# Larry Boy Advanced: Startup Speeder Upper, for update.sh to put in Tools
+	if [ -f ./workspace/$(PLATFORM)/speeder/SHA256SUMS ]; then \
+		(cd ./workspace/$(PLATFORM)/speeder && sha256sum -c SHA256SUMS) && \
+		rm -rf ./build/speeder && mkdir -p ./build/speeder ./build/SYSTEM/$(PLATFORM)/larry-tools && \
+		unzip -q ./workspace/$(PLATFORM)/speeder/Startup.Speeder.Upper.pakz -d ./build/speeder && \
+		mv "./build/speeder/Tools/$(PLATFORM)/Startup Speeder Upper.pak" ./build/SYSTEM/$(PLATFORM)/larry-tools/ && \
+		rm -rf ./build/speeder; \
+	fi
 	cp ./workspace/all/minarch/build/$(PLATFORM)/minarch.elf ./build/SYSTEM/$(PLATFORM)/bin/
 	cp ./workspace/all/nextval/build/$(PLATFORM)/nextval.elf ./build/SYSTEM/$(PLATFORM)/bin/
 	cp ./workspace/all/clock/build/$(PLATFORM)/clock.elf ./build/EXTRAS/Tools/$(PLATFORM)/Clock.pak/

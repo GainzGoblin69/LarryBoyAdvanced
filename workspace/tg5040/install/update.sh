@@ -103,3 +103,22 @@ game music: https://music.alice99.box.ca/music/
 game music password:
 MUSIC
 fi
+
+# --------------------------------------
+# Larry Boy Advanced: Startup Speeder Upper goes in Tools. Only the tool is put
+# there; it changes nothing until the player opens it and says yes. A newer
+# version already there (Pak Store) stays.
+SPEEDER_NEW="${SDCARD_PATH}/.system/tg5040/larry-tools/Startup Speeder Upper.pak"
+SPEEDER_PAK="${SDCARD_PATH}/Tools/tg5040/Startup Speeder Upper.pak"
+pak_version() { sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([0-9.]*\)".*/\1/p' "$1/pak.json" 2>/dev/null | head -n 1; }
+if [ -d "$SPEEDER_NEW" ]; then
+	if [ ! -f "$SPEEDER_PAK/launch.sh" ] || awk -v new="$(pak_version "$SPEEDER_NEW")" -v old="$(pak_version "$SPEEDER_PAK")" 'BEGIN {
+		split(new, n, "."); split(old, o, ".")
+		for (i = 1; i <= 3; i++) if (n[i] + 0 != o[i] + 0) exit !(n[i] + 0 > o[i] + 0)
+		exit 1 }'; then
+		mkdir -p "${SDCARD_PATH}/Tools/tg5040"
+		rm -rf "$SPEEDER_PAK"
+		mv "$SPEEDER_NEW" "$SPEEDER_PAK"
+	fi
+	rm -rf "${SDCARD_PATH}/.system/tg5040/larry-tools"
+fi
