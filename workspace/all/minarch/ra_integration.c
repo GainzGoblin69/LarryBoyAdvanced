@@ -2824,6 +2824,12 @@ void RA_idle(void) {
 	ra_process_queued_responses();
 }
 
+uint32_t RA_getGameId(void) {
+	if (!ra_client || ra_game_state != GAME_LOADED) return 0;
+	const rc_client_game_t* game = rc_client_get_game_info(ra_client);
+	return game ? game->id : 0;
+}
+
 bool RA_isGameLoaded(void) {
 	return ra_game_state == GAME_LOADED;
 }

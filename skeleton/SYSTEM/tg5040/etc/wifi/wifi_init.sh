@@ -20,6 +20,14 @@ wowlan_triggers=any
 EOF
 	fi
 
+	# Larry Boy Advanced: with Startup Speeder Upper the menu starts before the
+	# Wi-Fi driver is up, so give the interface up to 5 seconds to appear
+	i=0
+	while [ ! -d "/sys/class/net/$WIFI_INTERFACE" ] && [ $i -lt 50 ]; do
+		usleep 100000
+		i=$((i + 1))
+	done
+
 	/etc/init.d/wpa_supplicant start
 
 	# Start DHCP client to obtain IP address
